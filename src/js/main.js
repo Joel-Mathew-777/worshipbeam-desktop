@@ -78,6 +78,7 @@ const store = createStore({
   previewScreen: '',     // the screen the Live preview mirrors ('' = the main preview)
   outputAspect: 16 / 9,  // width / height of the chosen output display
   autoLive: true,    // clicking/arrowing to a slide or verse shows it live immediately
+  verseOnly: getPref('verseOnly') || null, // a verse in more than one Bible shows only this version (its abbreviation); null shows them all
 });
 
 // ---------- Song list ----------
@@ -247,15 +248,24 @@ const plainBackground = (display) => ({ kind: 'color', color: display.bgMode ===
 // Which slide is live, so the output can tell a new slide that has the same words (a repeated chorus) from a changed setting.
 const slideOf = (live) => (live ? `${live.kind}|${live.key}|${live.index}` : null);
 
+// A verse in more than one Bible can be shown in one of them only (the Live pane's version buttons), which keeps the
+// text large. A verse without that version, or a song, shows every column.
+const shownColumns = (live, only) => {
+  const cols = live?.columns ?? [];
+  if (!only || cols.length < 2) return cols;
+  const pick = cols.find((c) => c.version === only);
+  return pick ? [pick] : cols;
+};
+
 // A section can change its background its own way: while one of its items is live, that replaces the setting.
 // The item that is live can also have display settings of its own (transliteration, stanza numbers ...), which replace the general ones.
 const displayOf = (live, display) => ({ ...display, ...(live?.display ?? {}), ...(live?.bgfx ? { bgTransition: live.bgfx.name, ...(live.bgfx.ms != null ? { bgTransitionMs: live.bgfx.ms } : {}) } : {}) });
 
 function outputState() {
-  const { live, black, blank, cleared, display, media } = store.get();
+  const { live, black, blank, cleared, display, media, verseOnly } = store.get();
   return {
     slide: slideOf(live),
-    columns: blank ? [] : (live?.columns ?? []).map((c) => buildColumn(c, modeFor(c, displayOf(live, display)), hiddenMarks(displayOf(live, display)))),
+    columns: blank ? [] : shownColumns(live, verseOnly).map((c) => buildColumn(c, modeFor(c, displayOf(live, display)), hiddenMarks(displayOf(live, display)))),
     widget: blank ? null : live?.widget ?? null,
     background: cleared ? plainBackground(display) : resolveBackground(live?.bg, display, media),
     transition: live?.transition ?? null,
@@ -302,7 +312,7 @@ function outputStateFor(config) {
 const drawings = createInkMemory();
 // The slide whose lines are on the screens; null when none can be (the screen is black, or the words are hidden).
 // Its text is part of the key, so an edited or replaced slide starts clean.
-const inkKey = (s) => (s.black || s.blank ? null : `${slideOf(s.live)}|${(s.live?.columns ?? []).map((c) => c.text).join('\n')}`);
+const inkKey = (s) => (s.black || s.blank ? null : `${slideOf(s.live)}|${shownColumns(s.live, s.verseOnly).map((c) => c.text).join('\n')}`);
 // The short form of a key (FNV-1a). A phone sends it back with what it draws, so lines never land on another slide.
 const inkId = (key) => { let h = 0x811c9dc5; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193); return h >>> 0; };
 let inkShown = inkKey(store.get());
@@ -362,6 +372,56 @@ screens.preload();
 window.addEventListener('screen-config', () => {
   drawPreviewPickers(); // a screen may have been switched on or off
   if (store.get().previewScreen) renderLiveMonitor(store.get());
+});
+
+// ---------- Version buttons in the Live pane ----------
+// While a verse in two or three Bibles is live, buttons in the Live pane's header choose which of them the screens
+// show: one version alone (large text), or all of them side by side. The choice is remembered, so the next verse
+// and the next run keep it.
+const verseOnlyBars = [...document.querySelectorAll('.pane-live .pane-head')].map((head) => {
+  const bar = document.createElement('span');
+  bar.className = 'segmented verse-only';
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Bible version on the screen');
+  bar.hidden = true;
+  head.append(bar);
+  return bar;
+});
+function setVerseOnly(only) {
+  store.set({ verseOnly: only });
+  setPref('verseOnly', only ?? '');
+}
+function syncVerseOnly(s) {
+  const versions = (s.live?.columns ?? []).map((c) => c.version).filter(Boolean);
+  const shown = versions.length >= 2 ? shownColumns(s.live, s.verseOnly) : [];
+  const alone = shown.length === 1 ? shown[0].version : null;
+  const choices = versions.length >= 2 ? [...versions.map((v) => ({ value: v, label: v, title: `Show only ${v} on the screen` })),
+    { value: null, label: versions.length === 2 ? 'Both' : 'All', title: 'Show every version side by side' }]
+    .map((c) => ({ ...c, title: `${c.title} (Cmd/Ctrl+L switches)` })) : [];
+  for (const bar of verseOnlyBars) {
+    bar.hidden = !choices.length;
+    bar.replaceChildren(...choices.map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'seg';
+      b.textContent = c.label;
+      b.title = c.title;
+      b.setAttribute('aria-pressed', String(c.value === alone));
+      b.addEventListener('click', () => setVerseOnly(c.value));
+      return b;
+    }));
+  }
+}
+syncVerseOnly(store.get());
+// Cmd/Ctrl+L walks the same buttons: the first version, the next one ..., then all of them, then the first again.
+on('verse.version', () => {
+  const s = store.get();
+  const versions = (s.live?.columns ?? []).map((c) => c.version).filter(Boolean);
+  if (versions.length < 2) return false;
+  const shown = shownColumns(s.live, s.verseOnly);
+  const at = shown.length === 1 ? versions.indexOf(shown[0].version) : versions.length; // all shown = after the last
+  const next = (at + 1) % (versions.length + 1);
+  setVerseOnly(next === versions.length ? null : versions[next]);
 });
 
 function pushOutput() {
@@ -482,7 +542,8 @@ store.subscribe((s, changed) => {
     for (const id of ['btn-chords', 'btn-chords-ev']) $(id).setAttribute('aria-pressed', String(s.showChords));
     rerenderSlides();
   }
-  if (changed.includes('live') || changed.includes('black') || changed.includes('blank') || changed.includes('outputOpen')) {
+  if (changed.includes('live') || changed.includes('verseOnly')) syncVerseOnly(s);
+  if (changed.includes('live') || changed.includes('verseOnly') || changed.includes('black') || changed.includes('blank') || changed.includes('outputOpen')) {
     pushOutput();
     refreshLiveMarks();
     renderLiveMonitor(s);
@@ -520,7 +581,7 @@ setVideoCommander((cmd) => { screens.sendVideo(cmd); for (const m of monitors) m
 function renderLiveMonitor(s) {
   const state = s.previewScreen ? screens.heldState(s.previewScreen) ?? outputStateFor(screens.configOf(s.previewScreen)) : {
     slide: slideOf(s.live),
-    columns: s.live && !s.blank ? s.live.columns.map((c) => buildColumn(c, modeFor(c, displayOf(s.live, s.display)), hiddenMarks(displayOf(s.live, s.display)))) : [],
+    columns: s.live && !s.blank ? shownColumns(s.live, s.verseOnly).map((c) => buildColumn(c, modeFor(c, displayOf(s.live, s.display)), hiddenMarks(displayOf(s.live, s.display)))) : [],
     widget: s.blank ? null : s.live?.widget ?? null,
     background: s.cleared ? plainBackground(s.display) : resolveBackground(s.live?.bg, s.display, s.media),
     transition: s.live?.transition ?? null,
@@ -534,7 +595,7 @@ function renderLiveMonitor(s) {
   // preview is blank already), and whether the output is open is shown by the Output button, not repeated here.
   for (const st of document.querySelectorAll('.live-status')) {
     st.replaceChildren();
-    const ref = s.live?.columns[0]?.ref;
+    const ref = shownColumns(s.live, s.verseOnly)[0]?.ref;
     const text = s.black ? 'Black screen' : s.blank && s.live ? 'Blank (background only)' : s.live ? `Live · ${s.live.changed ? 'earlier version' : ref || `slide ${s.live.index + 1}`}` : '';
     st.hidden = !text;
     if (!text) continue;
