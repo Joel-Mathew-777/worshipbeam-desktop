@@ -552,7 +552,7 @@ const makeMonitors = () => [...document.querySelectorAll('.live-monitor')].map((
   return m;
 });
 let monitors = makeMonitors();
-for (const st of document.querySelectorAll('.live-status')) st.after(createHighlightPanel(store)); // choosing words of the live verse to highlight
+for (const st of document.querySelectorAll('.live-status')) st.after(createHighlightPanel(store, { idle: !st.closest('#panes') })); // choosing words of the live verse to highlight
 // The Live preview setting changed: the screens are made again with or without moving content.
 window.addEventListener('live-preview-changed', () => {
   for (const m of monitors) m.destroy();

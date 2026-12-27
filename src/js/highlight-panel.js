@@ -1,10 +1,12 @@
 import { el } from './components/form.js';
+import { openModal } from './components/modal.js';
 import { updateDisplay } from './display.js';
 import { HIGHLIGHT_COLORS, canHighlight, highlightKey, saveHighlights, setHighlight, wordsIn } from './verse-highlight.js';
 
 // Under a Live preview while a Bible verse is live: its words. Click a word, or drag across several, to highlight them on
 // the screens; do the same on highlighted words to remove it. Every change is saved.
-export function createHighlightPanel(store) {
+// With no verse live, one line stays while there are saved highlights, to clear them all after a service (`idle`: false for none).
+export function createHighlightPanel(store, { idle = true } = {}) {
   const panel = el('section', 'highlight-panel');
   panel.setAttribute('aria-label', 'Highlight words of the verse');
   panel.hidden = true;
@@ -24,7 +26,11 @@ export function createHighlightPanel(store) {
   const clear = el('button', 'btn small', 'Clear');
   clear.type = 'button';
   clear.title = 'Remove the highlight from the words shown here';
-  head.append(clear);
+  const clearAll = el('button', 'btn small', 'Clear all…');
+  clearAll.type = 'button';
+  clearAll.title = 'Remove the saved highlights from every verse';
+  clearAll.addEventListener('click', confirmClearAll);
+  head.append(clear, clearAll);
   const body = el('div', 'highlight-words');
   panel.append(head, body);
   panel.addEventListener('mousedown', (e) => e.preventDefault()); // focus stays in the verse list, so the arrow keys still work there
@@ -48,6 +54,17 @@ export function createHighlightPanel(store) {
   function change(highlights) {
     store.set({ highlights });
     saveHighlights(highlights);
+  }
+
+  // A verse highlighted in two versions counts once.
+  const savedVerses = () => new Set(Object.keys(store.get().highlights).map((key) => key.slice(key.lastIndexOf('|') + 1))).size;
+  function confirmClearAll() {
+    const n = savedVerses();
+    openModal({
+      title: 'Clear all highlights?',
+      build: (box) => box.append(el('p', '', `The highlights of ${n === 1 ? '1 verse' : `${n} verses`} are removed, also from the screen. This cannot be undone.`)),
+      actions: [{ label: 'Cancel', onClick: (close) => close() }, { label: 'Clear all', danger: true, onClick: (close) => { close(); change({}); } }],
+    });
   }
 
   function apply() {
@@ -107,7 +124,11 @@ export function createHighlightPanel(store) {
     for (const { b, name } of swatches) b.setAttribute('aria-pressed', String(name === display.highlightColor));
     body.className = `highlight-words hl-${display.highlightColor}`;
     const cols = columns();
-    panel.hidden = !cols.length;
+    const n = savedVerses();
+    panel.hidden = !cols.length && !(idle && n);
+    title.textContent = cols.length || !n ? 'Highlight' : n === 1 ? '1 highlighted verse' : `${n} highlighted verses`;
+    for (const x of [...swatches.map((s) => s.b), clear, body]) x.hidden = !cols.length;
+    clearAll.disabled = !n;
     const now = JSON.stringify(cols.map((c) => [highlightKey(c), c.lang, c.firstWord, c.text]));
     if (now !== shown) {
       shown = now;

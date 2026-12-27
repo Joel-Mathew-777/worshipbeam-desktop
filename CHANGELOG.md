@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Highlight words of a Bible verse on the screen. While a verse is live, its words are listed under the Live preview: click a word or drag across several to highlight them, in one of four colors, and do it again to remove the highlight. It works in the Bible tab and in events, for each version shown, and marks the same words in the transliteration. Highlights are saved: a verse shown again has its highlight again, also after the app is restarted.
+- Highlight words of a Bible verse on the screen. While a verse is live, its words are listed under the Live preview: click a word or drag across several to highlight them, in one of four colors, and do it again to remove the highlight. It works in the Bible tab and in events, for each version shown, and marks the same words in the transliteration. Highlights are saved: a verse shown again has its highlight again, also after the app is restarted. Clear all removes every saved highlight, for example after a service.
 - Long Bible verses are shown in parts instead of in text too small to read. A new display setting, Split long verses, chooses how small the words may get first, or turns it off. In the Bible tab the next key, or the arrow buttons under the Live preview, go through the parts before the next verse; in an event each part is a slide of its own. The verse is split at the end of a sentence or clause where it can be, and every version shown is split the same way.
 - The Author and Tags fields of the song editor suggest what the library already uses.
 - Tempo and time signature fields in the song editor. Ones typed into a song's key, such as "F 100 4/4", move to these fields.
