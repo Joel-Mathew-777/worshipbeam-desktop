@@ -29,5 +29,6 @@ export function resetSettings(store) {
   for (const key of PREFERENCE_KEYS) removePref(key); // if storage is unavailable the in-memory reset below still applies
   for (const name of SIZE_VARIABLES) document.documentElement.style.removeProperty(name);
   setThemePref('system');
-  window.dispatchEvent(new Event('live-preview-changed')); // the preview is back to its default  store.set({ display: { ...DEFAULT_DISPLAY }, autoLive: true, showChords: false, settingsOpen: false, timerOpen: false });
+  window.dispatchEvent(new Event('live-preview-changed')); // the preview is back to its default
+  store.set({ display: { ...DEFAULT_DISPLAY }, autoLive: true, showChords: false, settingsOpen: false, timerOpen: false });
 }
