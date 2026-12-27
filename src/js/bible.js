@@ -3,9 +3,10 @@ import { createListbox } from './components/listbox.js';
 import { buildColumn, remoteDisplay, remoteText } from './columns.js';
 import { renderLines } from './render.js';
 import { recordLive } from './bible-history.js';
+import { verseId } from './verse-highlight.js';
 
 // Bible tab: books | chapters | verses | cross references. All data comes from Rust.
-export function createBibleView({ store, setLive, versions, initial }) {
+export function createBibleView({ store, setLive, versions, initial, verseFit }) {
   const $ = (id) => document.getElementById(id);
   let translations = [...initial];   // one to three, in display order; the first drives names and cross refs
   let namesByT = {};                // translation -> { usfm: { name, english } }
@@ -218,36 +219,56 @@ export function createBibleView({ store, setLive, versions, initial }) {
     syncXrefs();
   }
 
-  function goLive(index) {
-    const v = verses[index];
-    if (!v) return;
-    versesList.select(index, { notify: false });
-    loadCrossRefs(v);
-    let columns = translations.map((t, k) => ({
+  // A long verse is shown in parts (see verse-split.js): the parts of the one that is live, so stepping goes through them.
+  let liveParts = null; // { key, index, parts: [columns per part] }
+  const columnsOf = (v) => {
+    const columns = translations.map((t, k) => ({
       text: v.texts[k],
       lang: langOf(t),
       ref: `${bookName(book, t)} ${chapter}:${v.num}`,
+      verse: verseId(book, chapter, v.num),
       version: versions.find((x) => x.id === t)?.abbr ?? t,
     }));
-    if (columns.some((c) => c.text)) columns = columns.filter((c) => c.text);
-    recordLive({ book, chapter, verse: v.num, translations: [...translations], label: `${listName(book)} ${chapter}:${v.num}` });
-    const following = verses[index + 1]?.texts[0];
+    return columns.some((c) => c.text) ? columns.filter((c) => c.text) : columns;
+  };
+
+  // `part`: which part of the verse to show, from 0; 'last' for its last part (stepping back into it).
+  function goLive(index, part = 0) {
+    const v = verses[index];
+    if (!v) return;
+    versesList.select(index, { notify: false });
+    if (liveParts?.key !== v.id || store.get().live?.key !== v.id) { // another verse, not another part of this one
+      loadCrossRefs(v);
+      recordLive({ book, chapter, verse: v.num, translations: [...translations], label: `${listName(book)} ${chapter}:${v.num}` });
+    }
+    // Measured again each time (a setting or the theme may have changed); a verse measured before is remembered.
+    liveParts = { key: v.id, index, parts: verseFit ? verseFit.split(columnsOf(v), { kind: 'verse' }) : [columnsOf(v)] };
+    const { parts } = liveParts;
+    const p = part === 'last' ? parts.length - 1 : Math.max(0, Math.min(parts.length - 1, part));
+    const following = parts[p + 1]?.[0]?.text ?? verses[index + 1]?.texts[0];
+    const nextLang = parts[p + 1]?.[0]?.lang ?? langOf(translations[0]);
     setLive({
       kind: 'verse',
       key: v.id,
       index,
-      columns,
+      columns: parts[p],
+      ...(parts.length > 1 ? { part: p + 1, parts: parts.length } : {}),
       title: `${bookName(book)} ${chapter}:${v.num}`,
       eventName: '',
-      next: following ? { lines: [{ text: following, lang: langOf(translations[0]) }] } : null,
+      next: following ? { lines: [{ text: following, lang: nextLang }] } : null,
     });
   }
 
   async function step(delta) {
     const { live } = store.get();
     const liveIdx = live?.kind === 'verse' ? verses.findIndex((v) => v.id === live.key) : -1;
+    // Inside a verse shown in parts, the next part comes first.
+    if (liveIdx >= 0 && live.parts > 1 && liveParts?.key === live.key) {
+      const p = live.part - 1 + delta;
+      if (p >= 0 && p < live.parts) return goLive(liveIdx, p);
+    }
     const next = liveIdx >= 0 ? liveIdx + delta : Math.max(versesList.selectedIndex, 0);
-    if (next >= 0 && next < verses.length) return goLive(next);
+    if (next >= 0 && next < verses.length) return goLive(next, liveIdx >= 0 && delta < 0 ? 'last' : 0);
     // Walk into the neighboring chapter or book.
     const b = books[bookIndex(book)];
     let [nb, nc] = [b, chapter + delta];
@@ -257,7 +278,8 @@ export function createBibleView({ store, setLive, versions, initial }) {
       nc = delta > 0 ? 1 : nb.chapters;
     }
     await openChapter(nb.usfm, nc);
-    goLive(delta > 0 ? 0 : verses.length - 1);
+    if (delta > 0) goLive(0);
+    else goLive(verses.length - 1, 'last');
   }
 
   async function loadBooks() {

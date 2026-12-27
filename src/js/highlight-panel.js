@@ -1,0 +1,143 @@
+import { el } from './components/form.js';
+import { updateDisplay } from './display.js';
+import { HIGHLIGHT_COLORS, canHighlight, highlightKey, saveHighlights, setHighlight, wordsIn } from './verse-highlight.js';
+
+// Under a Live preview while a Bible verse is live: its words. Click a word, or drag across several, to highlight them on
+// the screens; do the same on highlighted words to remove it. Every change is saved.
+export function createHighlightPanel(store) {
+  const panel = el('section', 'highlight-panel');
+  panel.setAttribute('aria-label', 'Highlight words of the verse');
+  panel.hidden = true;
+  const head = el('div', 'highlight-head');
+  const title = el('span', 'highlight-title', 'Highlight');
+  title.title = 'Click or drag across words to highlight them on the screens';
+  const swatches = HIGHLIGHT_COLORS.map(([name, label]) => {
+    const b = el('button', `swatch hl-${name}`);
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', `${label} highlight`);
+    b.addEventListener('click', () => updateDisplay(store, { highlightColor: name }));
+    head.append(b);
+    return { b, name };
+  });
+  head.prepend(title);
+  const clear = el('button', 'btn small', 'Clear');
+  clear.type = 'button';
+  clear.title = 'Remove the highlight from the words shown here';
+  head.append(clear);
+  const body = el('div', 'highlight-words');
+  panel.append(head, body);
+  panel.addEventListener('mousedown', (e) => e.preventDefault()); // focus stays in the verse list, so the arrow keys still work there
+
+  let shown = '';
+  let words = []; // { node, key, n }: every word, in order
+  let drag = null; // { from, to, on }: words being dragged across
+
+  const columns = () => (store.get().live?.columns ?? []).filter(canHighlight).slice(0, 3);
+  const isPicked = (w) => (store.get().highlights[w.key] ?? []).includes(w.n);
+  const inDrag = (i) => drag && words[i].key === words[drag.from].key && i >= Math.min(drag.from, drag.to) && i <= Math.max(drag.from, drag.to);
+
+  function paint() {
+    words.forEach((w, i) => {
+      const on = inDrag(i) ? drag.on : isPicked(w);
+      if (w.node.getAttribute('aria-pressed') !== String(on)) w.node.setAttribute('aria-pressed', String(on));
+    });
+    clear.disabled = !words.some(isPicked);
+  }
+
+  function change(highlights) {
+    store.set({ highlights });
+    saveHighlights(highlights);
+  }
+
+  function apply() {
+    const key = words[drag.from].key;
+    const picked = new Set(store.get().highlights[key] ?? []);
+    words.forEach((w, i) => { if (inDrag(i)) picked[drag.on ? 'add' : 'delete'](w.n); });
+    drag = null;
+    change(setHighlight(store.get().highlights, key, [...picked]));
+    paint();
+  }
+
+  const wordAt = (e) => {
+    const node = document.elementFromPoint(e.clientX, e.clientY)?.closest('.highlight-word');
+    return node && body.contains(node) ? words.findIndex((w) => w.node === node) : -1;
+  };
+  body.addEventListener('pointerdown', (e) => {
+    const i = e.button === 0 ? wordAt(e) : -1;
+    if (i < 0) return;
+    drag = { from: i, to: i, on: !isPicked(words[i]) };
+    body.setPointerCapture(e.pointerId);
+    paint();
+  });
+  body.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const i = wordAt(e);
+    if (i < 0 || i === drag.to || words[i].key !== words[drag.from].key) return; // one version at a time
+    drag.to = i;
+    paint();
+  });
+  body.addEventListener('pointerup', () => { if (drag) apply(); });
+  body.addEventListener('pointercancel', () => { drag = null; paint(); });
+  // With the keyboard: Tab reaches the words, the arrows go from word to word, Space or Enter switches one.
+  body.addEventListener('keydown', (e) => {
+    const i = words.findIndex((w) => w.node === e.target);
+    if (i < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      drag = { from: i, to: i, on: !isPicked(words[i]) };
+      apply();
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const next = words[i + (e.key === 'ArrowRight' ? 1 : -1)];
+      if (next) { words[i].node.tabIndex = -1; next.node.tabIndex = 0; next.node.focus(); }
+    } else return;
+    e.preventDefault();
+  });
+  clear.addEventListener('click', () => {
+    // Only the words shown: another part of a long verse keeps its highlight.
+    let { highlights } = store.get();
+    for (const key of new Set(words.map((w) => w.key))) {
+      const here = new Set(words.filter((w) => w.key === key).map((w) => w.n));
+      highlights = setHighlight(highlights, key, (highlights[key] ?? []).filter((n) => !here.has(n)));
+    }
+    change(highlights);
+  });
+
+  function draw() {
+    const { display } = store.get();
+    for (const { b, name } of swatches) b.setAttribute('aria-pressed', String(name === display.highlightColor));
+    body.className = `highlight-words hl-${display.highlightColor}`;
+    const cols = columns();
+    panel.hidden = !cols.length;
+    const now = JSON.stringify(cols.map((c) => [highlightKey(c), c.lang, c.firstWord, c.text]));
+    if (now !== shown) {
+      shown = now;
+      drag = null;
+      words = [];
+      body.replaceChildren(...cols.map((c) => {
+        const p = el('div', 'highlight-text');
+        if (cols.length > 1) p.append(el('span', 'highlight-version', c.version));
+        const text = el('span');
+        text.lang = c.lang;
+        text.dir = 'auto';
+        const key = highlightKey(c);
+        let at = 0;
+        wordsIn(c.text, c.lang).forEach((w, n) => {
+          text.append(c.text.slice(at, w.start));
+          const node = el('span', 'highlight-word', c.text.slice(w.start, w.end));
+          node.setAttribute('role', 'button');
+          node.tabIndex = words.length ? -1 : 0;
+          words.push({ node, key, n: (c.firstWord ?? 0) + n });
+          text.append(node);
+          at = w.end;
+        });
+        p.append(text);
+        return p;
+      }));
+      body.scrollTop = 0;
+    }
+    paint();
+  }
+  store.subscribe((_, changed) => { if (['live', 'highlights', 'display'].some((k) => changed.includes(k))) draw(); });
+  draw();
+  return panel;
+}

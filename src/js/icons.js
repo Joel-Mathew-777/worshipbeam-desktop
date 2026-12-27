@@ -59,6 +59,7 @@ const SHAPES = {
   'skip-forward': [['path', { d: 'm5 4 10 8-10 8z' }], ['path', { d: 'M19 5v14' }]],
   book: [['path', { d: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20' }], ['path', { d: 'M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z' }]],
   languages: [['path', { d: 'm5 8 6 6' }], ['path', { d: 'm4 14 6-6 2-3' }], ['path', { d: 'M2 5h12' }], ['path', { d: 'M7 2h1' }], ['path', { d: 'm22 22-5-10-5 10' }], ['path', { d: 'M14 18h6' }]],
+  'chevron-left': [['path', { d: 'm15 18-6-6 6-6' }]],
   'chevron-right': [['path', { d: 'm9 6 6 6-6 6' }]],
   'chevron-down': [['path', { d: 'm6 9 6 6 6-6' }]],
   // The screen controls in the toolbar (Lucide monitor-off and eraser; "blank text" drawn in the same style).

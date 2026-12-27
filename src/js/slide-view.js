@@ -135,8 +135,9 @@ export function renderSlideRow(row, slide, index, display, showChords, mark = nu
   if (slide.verse != null) {
     row.classList.add('verse');
     const num = document.createElement('span');
-    num.className = 'num';
-    num.textContent = String(slide.verse);
+    num.className = slide.part > 1 ? 'num part' : 'num'; // a later part of a long verse is quiet, like a later part of a stanza
+    num.textContent = slide.part > 1 ? `↳ ${slide.part}` : String(slide.verse);
+    if (slide.part > 1) num.title = `Verse ${slide.verse}, part ${slide.part} of ${slide.parts}`;
     const cols = document.createElement('div');
     cols.className = 'cols';
     for (const c of slide.columns) {

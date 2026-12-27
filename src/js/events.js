@@ -20,6 +20,7 @@ import { openMediaItemDialog } from './media-item-dialog.js';
 import { resolveTheme, designRef } from './theme.js';
 import { openDesignPicker } from './design-picker.js';
 import { remoteDisplay, remoteText, remoteChords, clip } from './columns.js';
+import { verseId } from './verse-highlight.js';
 import { fromSongSlide, renderSlideRow, slidesHaveChords, stanzaMarks } from './slide-view.js';
 import { followLive, createChangedBanner } from './live-slide.js';
 import { renderSlideCard, cardable, slidesAsGrid, onSlideView } from './slide-cards.js';
@@ -35,7 +36,7 @@ const KIND_TAG = { song: ['Song', 'verse'], bible: ['Bible', 'bridge'], slide: [
 // Events tab: events list, the selected event's run sheet, and the slides of the selected run-sheet item.
 // Presenting steps through the slides of an item and then on to the next item.
 // editSong(songId, onChanged) opens the song editor (lyrics, chords, tags) and calls onChanged after a save or delete.
-export function createEventsView({ store, setLive, versions, defaultTranslations, editSong }) {
+export function createEventsView({ store, setLive, versions, defaultTranslations, editSong, verseFit = null }) {
   const $ = (id) => document.getElementById(id);
   const langOfVersion = (t) => versions.find((v) => v.id === t)?.lang ?? '';
 
@@ -406,9 +407,12 @@ export function createEventsView({ store, setLive, versions, defaultTranslations
     }
     const verses = await api.biblePassage(item.translations, item.book, item.chapter, item.verse_start, item.verse_end, store.get().display.bookRef);
     const langs = item.translations.map(langOfVersion);
-    return verses.map((v) => {
-      const columns = v.texts.map((text, k) => ({ text, lang: langs[k], ref: v.refs[k], version: versions.find((x) => x.id === item.translations[k])?.abbr ?? item.translations[k], translit: null })).filter((c) => c.text);
-      return { tag: null, verse: v.num, key: null, lang: langs[0], song: null, columns };
+    // A long verse becomes a slide for each of its parts (see verse-split.js), measured with the item's theme and settings.
+    const context = { kind: 'event', theme: item.theme_eff ?? null, display: displayOfItem(item) };
+    return verses.flatMap((v) => {
+      const columns = v.texts.map((text, k) => ({ text, lang: langs[k], ref: v.refs[k], verse: verseId(item.book, item.chapter, v.num), version: versions.find((x) => x.id === item.translations[k])?.abbr ?? item.translations[k], translit: null })).filter((c) => c.text);
+      const parts = verseFit ? verseFit.split(columns, context) : [columns];
+      return parts.map((cols, k) => ({ tag: null, verse: v.num, ...(parts.length > 1 ? { part: k + 1, parts: parts.length } : {}), key: null, lang: langs[0], song: null, columns: cols }));
     });
   }
 
@@ -580,6 +584,7 @@ export function createEventsView({ store, setLive, versions, defaultTranslations
       key,
       index: slideIndex,
       columns: slide.columns,
+      ...(slide.parts > 1 ? { part: slide.part, parts: slide.parts } : {}),
       chords: items[shown].kind === 'song' && slide.song ? slide.song.lines.map((l) => l.segments) : null,
       title: items[shown].title,
       eventName: event?.name ?? '',
@@ -1441,6 +1446,11 @@ export function createEventsView({ store, setLive, versions, defaultTranslations
       },
     },
     refreshSlides,
+    // The way long verses are split may have changed: the slides of a Bible passage are made again.
+    async refreshVerses() {
+      for (const it of items) if (it.kind === 'bible') cache.delete(it.id);
+      if (items[shown]?.kind === 'bible') await refreshSlides();
+    },
     toggleTimer,
     edit: editItem,
     eventDisplay: {

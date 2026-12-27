@@ -130,7 +130,7 @@ export function renderSlideCard(row, slide, index, ctx) {
   } else {
     const num = document.createElement('span');
     num.className = 'num';
-    num.textContent = ctx.mark ? stanzaNumber(ctx.mark) : String(slide.verse ?? index + 1);
+    num.textContent = ctx.mark ? stanzaNumber(ctx.mark) : slide.part > 1 ? `${slide.verse} (${slide.part})` : String(slide.verse ?? index + 1);
     label.append(num);
   }
   if (slide.key) {

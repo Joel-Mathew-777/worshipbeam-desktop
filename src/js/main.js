@@ -38,7 +38,10 @@ import { resolveBackground } from './background.js';
 import { renderSlideRow, fromSongSlide, slidesHaveChords, stanzaMarks } from './slide-view.js';
 import { followLive, createChangedBanner } from './live-slide.js';
 import { renderSlideCard, cardable, slidesAsGrid, onSlideView, watchSlideView, redrawCards } from './slide-cards.js';
-import { setLanguageStyles } from './render.js';
+import { setLanguageStyles, languageStylesKey } from './render.js';
+import { createVerseFitter } from './verse-split.js';
+import { withHighlight, loadHighlights } from './verse-highlight.js';
+import { createHighlightPanel } from './highlight-panel.js';
 import { createHistoryPanel } from './bible-history.js';
 import { startUpdates, announceUpdates, announceLibraryUpdate } from './updates.js';
 import { loadDisplay, createDisplayPanel, applyChordStyle, applyCardSize } from './display.js';
@@ -58,6 +61,7 @@ const store = createStore({
   tag: '',           // the song tag the list is kept to
   song: null,        // loaded song
   live: null,        // { kind: 'song'|'verse', key, index, columns: [{ text, lang, ref }] } | null
+  highlights: loadHighlights(), // highlighted words of Bible verses, by version and verse (see verse-highlight.js)
   black: false,
   cleared: false,    // Clear was pressed: no content and no background until something goes live
   blank: false,      // the text is hidden but the background stays; the next slide shows again
@@ -245,17 +249,24 @@ const liveTheme = (live, blank) => {
 const plainBackground = (display) => ({ kind: 'color', color: display.bgMode === 'color' ? display.bg : '#000000' });
 
 // Which slide is live, so the output can tell a new slide that has the same words (a repeated chorus) from a changed setting.
-const slideOf = (live) => (live ? `${live.kind}|${live.key}|${live.index}` : null);
+const slideOf = (live) => (live ? `${live.kind}|${live.key}|${live.index}${live.part ? `|${live.part}` : ''}` : null); // a part of a long verse is a slide of its own
 
 // A section can change its background its own way: while one of its items is live, that replaces the setting.
 // The item that is live can also have display settings of its own (transliteration, stanza numbers ...), which replace the general ones.
 const displayOf = (live, display) => ({ ...display, ...(live?.display ?? {}), ...(live?.bgfx ? { bgTransition: live.bgfx.name, ...(live.bgfx.ms != null ? { bgTransitionMs: live.bgfx.ms } : {}) } : {}) });
 
+// The words on the screens: what is live, by its display settings, with the highlighted words of a verse marked.
+function liveColumns({ live, blank, display, highlights }) {
+  if (!live || blank) return [];
+  const d = displayOf(live, display);
+  return live.columns.map((c) => buildColumn(withHighlight(c, highlights), modeFor(c, d), hiddenMarks(d)));
+}
+
 function outputState() {
   const { live, black, blank, cleared, display, media } = store.get();
   return {
     slide: slideOf(live),
-    columns: blank ? [] : (live?.columns ?? []).map((c) => buildColumn(c, modeFor(c, displayOf(live, display)), hiddenMarks(displayOf(live, display)))),
+    columns: liveColumns(store.get()),
     widget: blank ? null : live?.widget ?? null,
     background: cleared ? plainBackground(display) : resolveBackground(live?.bg, display, media),
     transition: live?.transition ?? null,
@@ -265,6 +276,27 @@ function outputState() {
     display: displayOf(live, display),
   };
 }
+
+// Long verses are measured on a hidden copy of the main screen (its theme, settings and shape) and shown in parts when
+// their words would be too small. context: { kind, theme, display } of the slide the verse would be.
+const verseFit = createVerseFitter({
+  aspect: () => store.get().outputAspect,
+  makeState(columns, { kind = 'verse', theme = null, display = null } = {}) {
+    const live = { kind, theme, display };
+    const d = displayOf(live, store.get().display);
+    return {
+      slide: 'measure',
+      columns: columns.map((c) => buildColumn(c, modeFor(c, d), hiddenMarks(d))),
+      widget: null,
+      background: { kind: 'color', color: '#000000' },
+      transition: null,
+      theme: liveTheme(live, false),
+      info: { ...infoState(), next: null },
+      black: false,
+      display: d,
+    };
+  },
+});
 
 // What stage items (clock, service timer, next slide, title) show.
 function infoState() {
@@ -425,6 +457,11 @@ function refreshLiveMarks() {
 function linesSignature(s) {
   return JSON.stringify([s.display.maxLines, s.display.themeId, s.display.themeIdSongs, (s.themeList ?? []).map((t) => [t.id, t.theme.max_lines])]);
 }
+// What decides how long verses are split into parts: the setting, the themes, the fonts and the shape of the screen.
+function verseSignature(s) {
+  return JSON.stringify([s.display.verseSplit, s.display.themeId, s.display.themeIdBible, s.display.translitBible, s.display.showVersion, s.display.bookRef, s.outputAspect, s.themeList, languageStylesKey()]);
+}
+let shownVerseSplit = verseSignature(store.get());
 let shownMaxLines = linesSignature(store.get());
 let shownTranslit = store.get().display.translit;
 let shownFonts = JSON.stringify(store.get().display.langFonts);
@@ -478,11 +515,18 @@ store.subscribe((s, changed) => {
       eventsView?.refreshSlides();
     }
   }
+  if (changed.includes('display') || changed.includes('themeList') || changed.includes('outputAspect')) {
+    const parts = verseSignature(s);
+    if (parts !== shownVerseSplit) {
+      shownVerseSplit = parts;
+      eventsView?.refreshVerses(); // long verses may be split into other parts now
+    }
+  }
   if (changed.includes('showChords')) {
     for (const id of ['btn-chords', 'btn-chords-ev']) $(id).setAttribute('aria-pressed', String(s.showChords));
     rerenderSlides();
   }
-  if (changed.includes('live') || changed.includes('black') || changed.includes('blank') || changed.includes('outputOpen')) {
+  if (changed.includes('live') || changed.includes('highlights') || changed.includes('black') || changed.includes('blank') || changed.includes('outputOpen')) {
     pushOutput();
     refreshLiveMarks();
     renderLiveMonitor(s);
@@ -508,6 +552,7 @@ const makeMonitors = () => [...document.querySelectorAll('.live-monitor')].map((
   return m;
 });
 let monitors = makeMonitors();
+for (const st of document.querySelectorAll('.live-status')) st.after(createHighlightPanel(store)); // choosing words of the live verse to highlight
 // The Live preview setting changed: the screens are made again with or without moving content.
 window.addEventListener('live-preview-changed', () => {
   for (const m of monitors) m.destroy();
@@ -520,7 +565,7 @@ setVideoCommander((cmd) => { screens.sendVideo(cmd); for (const m of monitors) m
 function renderLiveMonitor(s) {
   const state = s.previewScreen ? screens.heldState(s.previewScreen) ?? outputStateFor(screens.configOf(s.previewScreen)) : {
     slide: slideOf(s.live),
-    columns: s.live && !s.blank ? s.live.columns.map((c) => buildColumn(c, modeFor(c, displayOf(s.live, s.display)), hiddenMarks(displayOf(s.live, s.display)))) : [],
+    columns: liveColumns(s),
     widget: s.blank ? null : s.live?.widget ?? null,
     background: s.cleared ? plainBackground(s.display) : resolveBackground(s.live?.bg, s.display, s.media),
     transition: s.live?.transition ?? null,
@@ -532,19 +577,62 @@ function renderLiveMonitor(s) {
   for (const m of monitors) if (m.visible()) m.render(state); // the others catch up when their tab opens
   // One quiet line under the preview: a dot, what is live and where. Nothing live means no line at all (the
   // preview is blank already), and whether the output is open is shown by the Output button, not repeated here.
+  // A verse shown in parts adds the part, with buttons to the part before and after.
   for (const st of document.querySelectorAll('.live-status')) {
-    st.replaceChildren();
     const ref = s.live?.columns[0]?.ref;
     const text = s.black ? 'Black screen' : s.blank && s.live ? 'Blank (background only)' : s.live ? `Live · ${s.live.changed ? 'earlier version' : ref || `slide ${s.live.index + 1}`}` : '';
     st.hidden = !text;
     if (!text) continue;
-    const dot = document.createElement('span');
+    const { dot, label, nav } = statusParts(st);
     dot.className = s.black ? 'live-dot black' : 'live-dot';
-    const label = document.createElement('span');
-    label.className = 'live-text';
     label.textContent = text;
-    st.append(dot, label);
+    const parts = s.live?.parts > 1 && !s.black ? s.live : null;
+    nav.box.hidden = !parts;
+    if (!parts) continue;
+    nav.count.textContent = `Part ${parts.part} of ${parts.parts}`;
+    nav.prev.disabled = parts.part <= 1;
+    nav.next.disabled = parts.part >= parts.parts;
   }
+}
+
+// The pieces of a status line under a Live preview, made once and then only updated, so a part button that was just
+// clicked stays where it is (and keeps focus when it has it).
+const statusOf = new WeakMap();
+function statusParts(st) {
+  if (statusOf.has(st)) return statusOf.get(st);
+  const dot = document.createElement('span');
+  const label = document.createElement('span');
+  label.className = 'live-text';
+  const box = document.createElement('span');
+  box.className = 'part-nav';
+  const button = (name, title, delta) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn small icon-only';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.append(icon(name, 14));
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // a click leaves focus in the list, so the arrow keys still work there
+    b.addEventListener('click', () => stepPart(delta));
+    return b;
+  };
+  const prev = button('chevron-left', 'Previous part of this verse (Left arrow)', -1);
+  const next = button('chevron-right', 'Next part of this verse (Right arrow)', 1);
+  const count = document.createElement('span');
+  count.className = 'part-count';
+  box.append(prev, count, next);
+  st.replaceChildren(dot, label, box);
+  const parts = { dot, label, nav: { box, prev, next, count } };
+  statusOf.set(st, parts);
+  return parts;
+}
+
+// Steps through the parts of the verse that is live, whichever tab is open: the Bible tab's verse, or an event's slides.
+function stepPart(delta) {
+  const { live } = store.get();
+  if (!(live?.parts > 1)) return;
+  if (live.kind === 'verse') bible.step(delta);
+  else if (live.kind === 'event') eventsView.step(delta);
 }
 
 // A laser pointer or a drawing made on the remote, over what the audience sees: it goes to the screens and the Live
@@ -1083,7 +1171,7 @@ syncNoBible();
 const saveVersions = (list) => setJson('bibleVersions', list);
 const savedVersions = getJson('bibleVersions', []).filter((id) => versions.some((v) => v.id === id)).slice(0, 3);
 const initialVersions = savedVersions.length ? savedVersions : [pickVersion()].filter(Boolean);
-const bible = createBibleView({ store, setLive, versions, initial: initialVersions });
+const bible = createBibleView({ store, setLive, versions, initial: initialVersions, verseFit });
 const bibleSearch = createBibleSearch({
   input: search,
   getTranslation: () => bible.current().translations[0],
@@ -1187,7 +1275,7 @@ pushDropHandler((paths) => {
   openThemeFiles(paths).then(() => openSongFiles(paths));
   return true;
 });
-eventsView = createEventsView({ store, setLive, versions, defaultTranslations: bibleVersionIds ? [bibleVersionIds] : [], editSong: editSongById });
+eventsView = createEventsView({ store, setLive, versions, defaultTranslations: bibleVersionIds ? [bibleVersionIds] : [], editSong: editSongById, verseFit });
 document.querySelector('.event-settings-slot')?.append(createEventSettings(eventsView.eventDisplay)); // the open event's display settings, under the timer
 const remoteControl = initRemote({
   store,
