@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Show a verse in one Bible version at a time: while a verse is live in two or three Bibles, buttons in the Live pane switch the screens between each version alone (larger text) and all of them side by side. Cmd/Ctrl+L switches too, and the choice is remembered.
 - The Author and Tags fields of the song editor suggest what the library already uses.
 - Tempo and time signature fields in the song editor. Ones typed into a song's key, such as "F 100 4/4", move to these fields.
 - Song tags such as Hope or Funeral: type them in the song editor, filter the song list by them, and they come in with VerseView and WorshipBeam song files. Importing a file again adds its tags to songs you already have that have none.
