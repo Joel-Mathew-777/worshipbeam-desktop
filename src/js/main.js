@@ -375,16 +375,27 @@ window.addEventListener('screen-config', () => {
 });
 
 // ---------- Version buttons in the Live pane ----------
-// While a verse in two or three Bibles is live, buttons in the Live pane's header choose which of them the screens
+// While a verse in two or three Bibles is live, buttons under the Live status line choose which of them the screens
 // show: one version alone (large text), or all of them side by side. The choice is remembered, so the next verse
 // and the next run keep it.
-const verseOnlyBars = [...document.querySelectorAll('.pane-live .pane-head')].map((head) => {
+const verseOnlyBars = [...document.querySelectorAll('.pane-live .live-status')].map((status) => {
+  const panel = document.createElement('div');
+  panel.className = 'verse-only';
+  panel.hidden = true;
+  const heading = document.createElement('div');
+  heading.className = 'form-section';
+  heading.textContent = 'Quick control';
+  const row = document.createElement('div');
+  row.className = 'verse-only-row';
+  const label = document.createElement('span');
+  label.textContent = 'Show';
   const bar = document.createElement('span');
-  bar.className = 'segmented verse-only';
+  bar.className = 'seg';
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', 'Bible version on the screen');
-  bar.hidden = true;
-  head.append(bar);
+  row.append(label, bar);
+  panel.append(heading, row);
+  status.after(panel);
   return bar;
 });
 function setVerseOnly(only) {
@@ -398,18 +409,23 @@ function syncVerseOnly(s) {
   const choices = versions.length >= 2 ? [...versions.map((v) => ({ value: v, label: v, title: `Show only ${v} on the screen` })),
     { value: null, label: versions.length === 2 ? 'Both' : 'All', title: 'Show every version side by side' }]
     .map((c) => ({ ...c, title: `${c.title} (Cmd/Ctrl+L switches)` })) : [];
+  // The buttons are rebuilt only when the versions change, so the one with keyboard focus stays where it is.
+  const set = JSON.stringify(choices.map((c) => c.value));
   for (const bar of verseOnlyBars) {
-    bar.hidden = !choices.length;
-    bar.replaceChildren(...choices.map((c) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'seg';
-      b.textContent = c.label;
-      b.title = c.title;
-      b.setAttribute('aria-pressed', String(c.value === alone));
-      b.addEventListener('click', () => setVerseOnly(c.value));
-      return b;
-    }));
+    bar.closest('.verse-only').hidden = !choices.length;
+    if (bar.dataset.set !== set) {
+      bar.dataset.set = set;
+      bar.replaceChildren(...choices.map((c) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'seg-btn text';
+        b.textContent = c.label;
+        b.title = c.title;
+        b.addEventListener('click', () => setVerseOnly(c.value));
+        return b;
+      }));
+    }
+    choices.forEach((c, i) => bar.children[i].setAttribute('aria-pressed', String(c.value === alone)));
   }
 }
 syncVerseOnly(store.get());
