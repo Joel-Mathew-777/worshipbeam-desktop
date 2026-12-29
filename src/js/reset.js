@@ -8,7 +8,7 @@ import { removePref } from './prefs.js';
 // run sheets and the media library live elsewhere and are never touched here.
 const PREFERENCE_KEYS = [
   'display',      // default background, transitions, default theme
-  'autoLive', 'showChords', 'settingsOpen', 'timerOpen',
+  'autoLive', 'verseOnly', 'showChords', 'settingsOpen', 'timerOpen',
   'w-list', 'w-slides', 'w-right', 'w-props', 'w-media', 'w-folders', 'h-events', // pane sizes
   'lastEvent', 'customLangs', 'fontLangs',
   'updateCheck', 'betaUpdates', 'lastUpdateCheck', 'updateInfo', // the update check
@@ -29,5 +29,6 @@ export function resetSettings(store) {
   for (const key of PREFERENCE_KEYS) removePref(key); // if storage is unavailable the in-memory reset below still applies
   for (const name of SIZE_VARIABLES) document.documentElement.style.removeProperty(name);
   setThemePref('system');
-  window.dispatchEvent(new Event('live-preview-changed')); // the preview is back to its default  store.set({ display: { ...DEFAULT_DISPLAY }, autoLive: true, showChords: false, settingsOpen: false, timerOpen: false });
+  window.dispatchEvent(new Event('live-preview-changed')); // the preview is back to its default
+  store.set({ display: { ...DEFAULT_DISPLAY }, autoLive: true, verseOnly: null, showChords: false, settingsOpen: false, timerOpen: false });
 }

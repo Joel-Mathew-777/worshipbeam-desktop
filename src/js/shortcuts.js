@@ -21,6 +21,7 @@ const bindings = {
   'output.blank': ['Mod+Shift+b'],
   'output.clear': ['Mod+Backspace'],
   'output.dialog': ['Mod+o'],
+  'verse.version': ['Mod+l'], // a verse live in more than one Bible: the next version on the screen, then all of them
   'settings.open': ['Mod+,'],
   'event.add': ['Mod+Shift+a'],
   'song.edit': ['Mod+e'],

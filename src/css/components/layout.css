@@ -99,6 +99,11 @@
 /* A full-size stage (see monitor.js) scaled down to fit, so it matches the output exactly. */
 .live-monitor .stage, .theme-monitor .stage, .card-preview .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .pane-live { overflow: hidden; }
+/* Which Bible version a live verse shows on the screens, under the Live status line. */
+.pane-live .verse-only { flex: none; margin: 2px 10px 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); }
+.pane-live .verse-only .form-section { margin: 0 0 6px; }
+.verse-only-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.pane-live .verse-only .seg { margin-right: 0; }
 /* The live monitor and status stay put; only the sections below them scroll. */
 .live-scroll { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
 .live-status { display: flex; align-items: center; gap: 6px; padding: 0 10px 4px; min-width: 0; color: var(--text); }
