@@ -1,45 +1,61 @@
 import { el } from './components/form.js';
+import { icon } from './icons.js';
 import { openModal } from './components/modal.js';
 import { updateDisplay } from './display.js';
-import { HIGHLIGHT_COLORS, canHighlight, highlightKey, saveHighlights, setHighlight, wordsIn } from './verse-highlight.js';
+import { HIGHLIGHT_COLORS, HIGHLIGHT_STYLES, canHighlight, highlightKey, setHighlight, wordsIn } from './verse-highlight.js';
 
 // Under a Live preview while a Bible verse is live: its words. Click a word, or drag across several, to highlight them on
-// the screens; do the same on highlighted words to remove it. Every change is saved.
-// With no verse live, one line stays while there are saved highlights, to clear them all after a service (`idle`: false for none).
-export function createHighlightPanel(store, { idle = true } = {}) {
+// the screens; do the same on highlighted words to remove it.
+// With no verse live, one line stays while there are highlights, to clear them all after a service (`idle`: false for none).
+export function createHighlightPanel(store, { idle = true, shownColumns = (live) => live?.columns ?? [] } = {}) {
   const panel = el('section', 'highlight-panel');
   panel.setAttribute('aria-label', 'Highlight words of the verse');
   panel.hidden = true;
   const head = el('div', 'highlight-head');
-  const title = el('span', 'highlight-title', 'Highlight');
+  const title = el('span', 'highlight-title', 'Mark words');
   title.title = 'Click or drag across words to highlight them on the screens';
+  const styles = el('span', 'seg');
+  styles.setAttribute('role', 'group');
+  styles.setAttribute('aria-label', 'How words are marked');
+  const styleButtons = HIGHLIGHT_STYLES.map(([name, label]) => {
+    const b = el('button', 'seg-btn');
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.append(icon(name === 'underline' ? 'underline' : 'highlighter', 14));
+    b.addEventListener('click', () => updateDisplay(store, { highlightStyle: name }));
+    styles.append(b);
+    return { b, name };
+  });
+  const tools = el('div', 'highlight-head');
   const swatches = HIGHLIGHT_COLORS.map(([name, label]) => {
     const b = el('button', `swatch hl-${name}`);
     b.type = 'button';
     b.title = label;
     b.setAttribute('aria-label', `${label} highlight`);
     b.addEventListener('click', () => updateDisplay(store, { highlightColor: name }));
-    head.append(b);
+    tools.append(b);
     return { b, name };
   });
-  head.prepend(title);
+  head.append(title, styles);
   const clear = el('button', 'btn small', 'Clear');
   clear.type = 'button';
   clear.title = 'Remove the highlight from the words shown here';
   const clearAll = el('button', 'btn small', 'Clear all…');
   clearAll.type = 'button';
-  clearAll.title = 'Remove the saved highlights from every verse';
+  clearAll.title = 'Remove the highlights from every verse';
   clearAll.addEventListener('click', confirmClearAll);
-  head.append(clear, clearAll);
+  tools.append(clear, clearAll);
   const body = el('div', 'highlight-words');
-  panel.append(head, body);
+  panel.append(head, tools, body);
   panel.addEventListener('mousedown', (e) => e.preventDefault()); // focus stays in the verse list, so the arrow keys still work there
 
   let shown = '';
   let words = []; // { node, key, n }: every word, in order
   let drag = null; // { from, to, on }: words being dragged across
 
-  const columns = () => (store.get().live?.columns ?? []).filter(canHighlight).slice(0, 3);
+  // Only the versions on the screen (see the Quick control's version buttons).
+  const columns = () => shownColumns(store.get().live, store.get().verseOnly).filter(canHighlight).slice(0, 3);
   const isPicked = (w) => (store.get().highlights[w.key] ?? []).includes(w.n);
   const inDrag = (i) => drag && words[i].key === words[drag.from].key && i >= Math.min(drag.from, drag.to) && i <= Math.max(drag.from, drag.to);
 
@@ -53,13 +69,12 @@ export function createHighlightPanel(store, { idle = true } = {}) {
 
   function change(highlights) {
     store.set({ highlights });
-    saveHighlights(highlights);
   }
 
   // A verse highlighted in two versions counts once.
-  const savedVerses = () => new Set(Object.keys(store.get().highlights).map((key) => key.slice(key.lastIndexOf('|') + 1))).size;
+  const markedVerses = () => new Set(Object.keys(store.get().highlights).map((key) => key.slice(key.lastIndexOf('|') + 1))).size;
   function confirmClearAll() {
-    const n = savedVerses();
+    const n = markedVerses();
     openModal({
       title: 'Clear all highlights?',
       build: (box) => box.append(el('p', '', `The highlights of ${n === 1 ? '1 verse' : `${n} verses`} are removed, also from the screen. This cannot be undone.`)),
@@ -122,17 +137,19 @@ export function createHighlightPanel(store, { idle = true } = {}) {
   function draw() {
     const { display } = store.get();
     for (const { b, name } of swatches) b.setAttribute('aria-pressed', String(name === display.highlightColor));
-    body.className = `highlight-words hl-${display.highlightColor}`;
+    for (const { b, name } of styleButtons) b.setAttribute('aria-pressed', String(name === display.highlightStyle));
+    body.className = `highlight-words hl-${display.highlightColor}${display.highlightStyle === 'underline' ? ' underline' : ''}`;
     const cols = columns();
-    const n = savedVerses();
+    const n = markedVerses();
     panel.hidden = !cols.length && !(idle && n);
-    title.textContent = cols.length || !n ? 'Highlight' : n === 1 ? '1 highlighted verse' : `${n} highlighted verses`;
-    for (const x of [...swatches.map((s) => s.b), clear, body]) x.hidden = !cols.length;
+    title.textContent = cols.length || !n ? 'Mark words' : n === 1 ? '1 highlighted verse' : `${n} highlighted verses`;
+    for (const x of [styles, ...swatches.map((s) => s.b), clear, body]) x.hidden = !cols.length;
     clearAll.disabled = !n;
     const now = JSON.stringify(cols.map((c) => [highlightKey(c), c.lang, c.firstWord, c.text]));
     if (now !== shown) {
       shown = now;
       drag = null;
+      const focused = body.contains(document.activeElement); // the focused word is about to be replaced
       words = [];
       body.replaceChildren(...cols.map((c) => {
         const p = el('div', 'highlight-text');
@@ -155,10 +172,11 @@ export function createHighlightPanel(store, { idle = true } = {}) {
         return p;
       }));
       body.scrollTop = 0;
+      if (focused) words[0]?.node.focus();
     }
     paint();
   }
-  store.subscribe((_, changed) => { if (['live', 'highlights', 'display'].some((k) => changed.includes(k))) draw(); });
+  store.subscribe((_, changed) => { if (['live', 'highlights', 'display', 'verseOnly'].some((k) => changed.includes(k))) draw(); });
   draw();
   return panel;
 }

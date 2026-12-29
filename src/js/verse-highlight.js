@@ -1,10 +1,10 @@
-import { getJson, setJson } from './prefs.js';
-
 // Highlighted words of a Bible verse. The operator picks words (see highlight-panel.js) and every screen shows them marked.
 // A highlight is a list of word numbers in the text of one version, so it also finds its words in the transliteration.
-// Highlights are saved on this computer: a verse that comes back to the screen, also after a restart, has its own again.
+// Highlights last while the app is open: a verse that comes back has its own again, and the next start is clean.
 
 export const HIGHLIGHT_COLORS = [['yellow', 'Yellow'], ['green', 'Green'], ['blue', 'Blue'], ['pink', 'Pink']];
+// How the words are marked, in the chosen color: a color behind them, or a line under them.
+export const HIGHLIGHT_STYLES = [['fill', 'Highlight'], ['underline', 'Underline']];
 
 // Scripts written without spaces between words: a run of their letters is cut into words by the browser.
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
@@ -51,17 +51,10 @@ export const withHighlight = (c, highlights) => {
   return picked?.length ? { ...c, picked: picked.map((n) => n - (c.firstWord ?? 0)) } : c;
 };
 
-// Saved highlights: { "KJV|JHN.3.16": [word numbers] }, the last one changed at the end. The oldest go when there are very many.
-const STORAGE = 'verseHighlights';
-const MAX_SAVED = 5000;
-export function loadHighlights() {
-  const saved = getJson(STORAGE, {});
-  return Object.fromEntries(Object.entries(saved).filter(([, v]) => Array.isArray(v) && v.length && v.every(Number.isInteger)));
-}
+// Highlights: { "KJV|JHN.3.16": [word numbers] }.
 // `highlights` with the words of one verse replaced (an empty list removes it).
 export function setHighlight(highlights, key, words) {
   const { [key]: _old, ...rest } = highlights;
   if (words.length) rest[key] = [...words].sort((a, b) => a - b);
-  return Object.fromEntries(Object.entries(rest).slice(-MAX_SAVED));
+  return rest;
 }
-export const saveHighlights = (highlights) => setJson(STORAGE, highlights);

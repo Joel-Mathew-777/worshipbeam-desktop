@@ -1,4 +1,5 @@
 import { buildColumn, modeFor } from './columns.js';
+import { withHighlight } from './verse-highlight.js';
 import { renderMediaCard } from './media-card.js';
 import { renderLines } from './render.js';
 
@@ -130,7 +131,7 @@ export function fromSongSlide(slide, lang) {
 }
 
 // Fills a list row for a slide: colored tag (or position number), hotkey hint, and the content.
-export function renderSlideRow(row, slide, index, display, showChords, mark = null) {
+export function renderSlideRow(row, slide, index, display, showChords, mark = null, highlights = {}) {
   // Bible verses use the same row layout as the Bible tab: verse number, then one column per version.
   if (slide.verse != null) {
     row.classList.add('verse');
@@ -143,7 +144,7 @@ export function renderSlideRow(row, slide, index, display, showChords, mark = nu
     for (const c of slide.columns) {
       const col = document.createElement('div');
       col.className = 'col';
-      renderLines(col, buildColumn({ ...c, ref: '' }, modeFor(c, display)).lines, { preview: true });
+      renderLines(col, buildColumn(withHighlight({ ...c, ref: '' }, highlights), modeFor(c, display)).lines, { preview: true });
       cols.append(col);
     }
     row.append(num, cols);

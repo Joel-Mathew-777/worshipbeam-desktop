@@ -3,10 +3,11 @@ import { createListbox } from './components/listbox.js';
 import { buildColumn, remoteDisplay, remoteText } from './columns.js';
 import { renderLines } from './render.js';
 import { recordLive } from './bible-history.js';
-import { verseId } from './verse-highlight.js';
+import { verseId, withHighlight } from './verse-highlight.js';
+import { partAt } from './verse-split.js';
 
 // Bible tab: books | chapters | verses | cross references. All data comes from Rust.
-export function createBibleView({ store, setLive, versions, initial, verseFit }) {
+export function createBibleView({ store, setLive, versions, initial, verseFit, shownColumns }) {
   const $ = (id) => document.getElementById(id);
   let translations = [...initial];   // one to three, in display order; the first drives names and cross refs
   let namesByT = {};                // translation -> { usfm: { name, english } }
@@ -97,8 +98,10 @@ export function createBibleView({ store, setLive, versions, initial, verseFit })
       v.texts.forEach((text, k) => {
         const c = document.createElement('div');
         c.className = 'col';
-        const lang = langOf(translations[k] ?? primary());
-        renderLines(c, buildColumn({ text, lang, ref: '' }, store.get().display.translitBible).lines, { preview: true });
+        const t = translations[k] ?? primary();
+        const column = { text, lang: langOf(t), ref: '', verse: verseId(book, chapter, v.num), version: versions.find((x) => x.id === t)?.abbr ?? t };
+        // The version only finds the column's highlight; transliteration follows the Bible setting either way.
+        renderLines(c, buildColumn(withHighlight(column, store.get().highlights), store.get().display.translitBible).lines, { preview: true });
         cols.append(c);
       });
       row.append(n, cols);
@@ -232,6 +235,20 @@ export function createBibleView({ store, setLive, versions, initial, verseFit })
     return columns.some((c) => c.text) ? columns.filter((c) => c.text) : columns;
   };
 
+  // What of the live verse changes with the part shown: its words, the part number and what comes next.
+  function partLive(p) {
+    const { parts, following } = liveParts;
+    const next = parts[p + 1]?.[0] ?? following;
+    return {
+      columns: parts[p],
+      part: parts.length > 1 ? p + 1 : undefined,
+      parts: parts.length > 1 ? parts.length : undefined,
+      next: next?.text ? { lines: [{ text: next.text, lang: next.lang }] } : null,
+    };
+  }
+
+  const splitVerse = (columns) => (verseFit ? verseFit.split(columns, { kind: 'verse' }) : [columns]);
+
   // `part`: which part of the verse to show, from 0; 'last' for its last part (stepping back into it).
   function goLive(index, part = 0) {
     const v = verses[index];
@@ -242,31 +259,40 @@ export function createBibleView({ store, setLive, versions, initial, verseFit })
       recordLive({ book, chapter, verse: v.num, translations: [...translations], label: `${listName(book)} ${chapter}:${v.num}` });
     }
     // Measured again each time (a setting or the theme may have changed); a verse measured before is remembered.
-    liveParts = { key: v.id, index, parts: verseFit ? verseFit.split(columnsOf(v), { kind: 'verse' }) : [columnsOf(v)] };
-    const { parts } = liveParts;
-    const p = part === 'last' ? parts.length - 1 : Math.max(0, Math.min(parts.length - 1, part));
-    const following = parts[p + 1]?.[0]?.text ?? verses[index + 1]?.texts[0];
-    const nextLang = parts[p + 1]?.[0]?.lang ?? langOf(translations[0]);
+    const columns = columnsOf(v);
+    const following = verses[index + 1]?.texts[0];
+    liveParts = { key: v.id, columns, parts: splitVerse(columns), following: following ? { text: following, lang: langOf(translations[0]) } : null };
+    const p = part === 'last' ? liveParts.parts.length - 1 : Math.max(0, Math.min(liveParts.parts.length - 1, part));
     setLive({
       kind: 'verse',
       key: v.id,
       index,
-      columns: parts[p],
-      ...(parts.length > 1 ? { part: p + 1, parts: parts.length } : {}),
       title: `${bookName(book)} ${chapter}:${v.num}`,
       eventName: '',
-      next: following ? { lines: [{ text: following, lang: nextLang }] } : null,
+      ...partLive(p),
     });
+  }
+
+  // The way verses are split may have changed (the versions on screen, a setting, the theme, a font): the live verse is
+  // split again and stays at the words it showed, whichever chapter is open.
+  function resplit() {
+    const { live } = store.get();
+    if (live?.kind !== 'verse' || live.key !== liveParts?.key) return;
+    const parts = splitVerse(liveParts.columns);
+    if (JSON.stringify(parts) === JSON.stringify(liveParts.parts)) return;
+    liveParts.parts = parts;
+    // Not setLive: a blank or black screen stays as it is.
+    store.set({ live: { ...live, ...partLive(partAt(parts, shownColumns(live)[0])) } });
   }
 
   async function step(delta) {
     const { live } = store.get();
-    const liveIdx = live?.kind === 'verse' ? verses.findIndex((v) => v.id === live.key) : -1;
-    // Inside a verse shown in parts, the next part comes first.
-    if (liveIdx >= 0 && live.parts > 1 && liveParts?.key === live.key) {
+    // Inside a verse shown in parts, the next part comes first, whichever chapter is open.
+    if (live?.kind === 'verse' && live.parts > 1 && liveParts?.key === live.key) {
       const p = live.part - 1 + delta;
-      if (p >= 0 && p < live.parts) return goLive(liveIdx, p);
+      if (p >= 0 && p < live.parts) return setLive({ ...live, ...partLive(p) });
     }
+    const liveIdx = live?.kind === 'verse' ? verses.findIndex((v) => v.id === live.key) : -1;
     const next = liveIdx >= 0 ? liveIdx + delta : Math.max(versesList.selectedIndex, 0);
     if (next >= 0 && next < verses.length) return goLive(next, liveIdx >= 0 && delta < 0 ? 'last' : 0);
     // Walk into the neighboring chapter or book.
@@ -349,6 +375,13 @@ export function createBibleView({ store, setLive, versions, initial, verseFit })
       return true;
     },
     step,
+    resplit,
+    // Highlighted words are marked in the verse list too.
+    redraw() {
+      if (!verses.length) return;
+      versesList.setItems(verses, { keepSelection: true });
+      refreshLiveMarks();
+    },
     // What the remote control shows and does. It works whichever tab is showing.
     remote: {
       async ensure() {

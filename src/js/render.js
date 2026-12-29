@@ -1415,6 +1415,7 @@ export function createStage(stage, content, backdrop, { video = true, camera = f
       applyThemeStyle(stage, theme);
       applyChordVars(stage, state.display, true); // for a screen that shows chords
       stage.dataset.highlight = state.display?.highlightColor ?? 'yellow'; // the color of highlighted words (see stage.css)
+      stage.dataset.highlightStyle = state.display?.highlightStyle ?? 'fill';
       // Going to black, and back, fades the whole screen at the speed of the theme's transition.
       if (animate) stage.style.transitionDuration = transition === 'none' ? '0ms' : `${Math.max(200, Math.min(speed, 600))}ms`;
       stage.style.transitionTimingFunction = 'ease-in-out';

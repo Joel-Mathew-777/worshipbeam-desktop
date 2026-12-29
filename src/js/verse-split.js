@@ -33,6 +33,9 @@ function gapPenalty(gap, spaced) {
   return spaced ? 6 : 2.5; // inside a hyphenated word, or between words of a script written without spaces
 }
 
+// Quotes and brackets that open what follows: they come after a space, which closing ones never do.
+const OPENING = /(?<=\s)(?:[\p{Ps}\p{Pi}"'„‚]\s?)+$/u;
+
 const segmenters = new Map();
 const wordsOf = (lang) => {
   if (!segmenters.has(lang)) {
@@ -52,7 +55,11 @@ export function splitText(text, n, lang = '') {
   let lastWordEnd = -1;
   for (const s of wordsOf(lang).segment(source)) {
     if (!s.isWordLike) continue;
-    if (lastWordEnd >= 0) cuts.push({ at: s.index, penalty: gapPenalty(source.slice(lastWordEnd, s.index), spaced) });
+    if (lastWordEnd >= 0) {
+      const open = source.slice(lastWordEnd, s.index).match(OPENING);
+      const at = open ? lastWordEnd + open.index : s.index;
+      cuts.push({ at, penalty: gapPenalty(source.slice(lastWordEnd, at), spaced) });
+    }
     lastWordEnd = s.index + s.segment.length;
   }
   const parts = Math.min(n, cuts.length + 1);
@@ -108,14 +115,29 @@ export function splitColumns(columns, n) {
     .filter((c) => c.text));
 }
 
+// The part to show after a verse was split another way: the last one that starts at or before `column`'s first word, in
+// the same version. So the words that were on screen are still there, and none are skipped.
+export function partAt(parts, column) {
+  let at = 0;
+  parts.forEach((cols, k) => {
+    const c = cols.find((x) => x.version === column?.version) ?? cols[0]; // the version was taken away: by the first one
+    if (c && (c.firstWord ?? 0) <= (column.firstWord ?? 0)) at = k;
+  });
+  return at;
+}
+
 // The measuring screen. `makeState(columns, context)` gives the stage state the screen would get for those columns (the
 // theme and display settings come from `context`), and `aspect()` the shape of the screen. Created on first use.
-export function createVerseFitter({ makeState, aspect }) {
+// `shown(columns)` gives the versions that are on the screen: only those have to fit, but every version is cut into the
+// same number of parts. `onFonts()` is called when a font arrived, so verses already split can be split again.
+export function createVerseFitter({ makeState, aspect, shown = (cols) => cols, enabled = () => true, onFonts = () => {} }) {
   let box = null;
   let probe = null;
   let shape = 0;
   const cache = new Map(); // what was measured -> the parts, so a verse shown again is not measured again
-  document.fonts?.addEventListener('loadingdone', () => cache.clear()); // words measured before their font arrived were the wrong width
+  // Words measured before their font arrived were the wrong width.
+  // The measuring screen is fitted again first: it has not redrawn yet when this runs.
+  document.fonts?.addEventListener('loadingdone', () => { cache.clear(); probe?.layout(); onFonts(); });
 
   function ensure() {
     if (!probe) {
@@ -149,13 +171,14 @@ export function createVerseFitter({ makeState, aspect }) {
     // The parts to show for a verse: one array of columns per part ([columns] when it fits, or splitting is off).
     // context: { kind, theme, display } of the live slide it would be (display: the item's own settings, or null).
     split(columns, context = {}) {
-      const state = makeState(columns, context);
-      const floor = Number(state.display?.verseSplit) || 0;
+      if (!enabled(context)) return [columns]; // before anything is built for measuring
+      const state = makeState(shown(columns), context);
+      const floor = state.display?.verseSplitOn ? Number(state.display.verseSplit) || 0 : 0;
       if (!floor || !columns.some((c) => c.text)) return [columns];
       ensure();
-      const key = JSON.stringify([columns, state.theme, state.display, shape]);
+      const key = JSON.stringify([columns, shown(columns).map((c) => c.version), state.theme, state.display, shape]);
       if (cache.has(key)) return cache.get(key);
-      const fits = (cols) => { const m = measure(makeState(cols, context)); return !m.over && m.size >= floor - 0.5; };
+      const fits = (cols) => { const m = measure(makeState(shown(cols), context)); return !m.over && m.size >= floor - 0.5; };
       const whole = measure(state);
       let parts = [columns];
       if (whole.over || whole.size < floor - 0.5) {
